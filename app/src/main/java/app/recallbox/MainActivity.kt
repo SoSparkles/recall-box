@@ -84,6 +84,12 @@ fun RecallBoxApp() {
         mutableStateOf(if (state.cfg.ghToken.isBlank()) "Sync non configurato" else "Gist attivo")
     }
 
+    var availableUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var updateMessage by remember { mutableStateOf("") }
+
     var settingsOpen by remember { mutableStateOf(false) }
     var selectedDeckId by remember { mutableStateOf<Long?>(null) }
     var activeQuiz by remember { mutableStateOf<QuizSession?>(null) }
@@ -95,6 +101,29 @@ fun RecallBoxApp() {
         LocalStore.save(context, next)
         if (triggerAutoSync && next.cfg.ghToken.isNotBlank()) {
             debounceCounter++
+        }
+    }
+
+    suspend fun checkUpdates(manual: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        if (manual) updateMessage = "Controllo aggiornamenti..."
+        try {
+            val found = AppUpdater.checkForUpdate()
+            availableUpdate = found
+            updateMessage = if (found != null) {
+                "Nuova versione disponibile: ${found.tagName}"
+            } else if (manual) {
+                "Hai già l'ultima versione (v${AppUpdater.currentVersionName()})."
+            } else {
+                ""
+            }
+        } catch (e: Exception) {
+            if (manual) {
+                updateMessage = e.message ?: "Errore controllo aggiornamenti."
+            }
+        } finally {
+            checkingUpdate = false
         }
     }
 
@@ -123,6 +152,7 @@ fun RecallBoxApp() {
     }
 
     LaunchedEffect(Unit) {
+        launch { checkUpdates(manual = false) }
         if (state.cfg.ghToken.isNotBlank()) {
             performSync(manual = false)
         }
@@ -185,7 +215,7 @@ fun RecallBoxApp() {
     fun launchCamera() {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
         val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(context, "app.recallbox.fileprovider", file)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         pendingCameraUri = uri
         cameraLauncher.launch(uri)
     }
@@ -250,6 +280,106 @@ fun RecallBoxApp() {
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Impostazioni", color = TxColor)
+                    }
+                }
+            }
+        }
+
+        // Banner Aggiornamento Disponibile
+        val update = availableUpdate
+        if (update != null) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = SfColor),
+                    border = BorderStroke(1.dp, AcColor),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Aggiornamento disponibile (${update.tagName})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AcColor
+                                )
+                                Text(
+                                    "Versione installata: v${AppUpdater.currentVersionName()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MtColor
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        downloadingUpdate = true
+                                        downloadProgress = 0f
+                                        updateMessage = ""
+                                        try {
+                                            AppUpdater.downloadAndInstall(context, update) { progress ->
+                                                downloadProgress = progress
+                                            }
+                                        } catch (e: Exception) {
+                                            updateMessage = e.message ?: "Errore aggiornamento."
+                                        } finally {
+                                            downloadingUpdate = false
+                                        }
+                                    }
+                                },
+                                enabled = !downloadingUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = AcColor, contentColor = AcDarkColor),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(if (downloadingUpdate) "Download..." else "Aggiorna", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (downloadingUpdate) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = AcColor,
+                                trackColor = LnColor
+                            )
+                        }
+
+                        if (updateMessage.isNotEmpty()) {
+                            Text(updateMessage, style = MaterialTheme.typography.bodySmall, color = WaColor)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Banner configurazione iniziale se manca Token IA
+        if (state.cfg.key.isBlank()) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { settingsOpen = true },
+                    colors = CardDefaults.cardColors(containerColor = SfColor),
+                    border = BorderStroke(1.dp, WaColor),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Inserisci il Token API IA nelle Impostazioni per iniziare.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WaColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Configura →", style = MaterialTheme.typography.labelMedium, color = WaColor, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -330,12 +460,30 @@ fun RecallBoxApp() {
                 shape = RoundedCornerShape(20.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "ESTRAI CONCETTI & DOMANDE",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = AcColor
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "ESTRAI CONCETTI & DOMANDE",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = AcColor
+                        )
+                        if (studyText.isNotEmpty() || deckTitle.isNotEmpty()) {
+                            Text(
+                                "Pulisci",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MtColor,
+                                modifier = Modifier.clickable {
+                                    studyText = ""
+                                    deckTitle = ""
+                                }
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = deckTitle,
                         onValueChange = { deckTitle = it },
@@ -421,6 +569,7 @@ fun RecallBoxApp() {
         // Lista Argomenti o Dettaglio Argomento
         val activeDeck = state.decks.find { it.id == selectedDeckId }
         if (activeDeck != null) {
+            val deckDue = dueConcepts.filter { it.deckId == activeDeck.id }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -433,15 +582,29 @@ fun RecallBoxApp() {
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.clickable { selectedDeckId = null }
                     )
-                    Button(
-                        onClick = {
-                            val qs = state.questions.filter { it.deckId == activeDeck.id }
-                            activeQuiz = QuizSession(activeDeck.title, qs)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AcColor, contentColor = AcDarkColor),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Avvia quiz", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (deckDue.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    val qs = deckDue.mapNotNull { SrsEngine.pickQuestion(state.questions, it.id) }
+                                    activeQuiz = QuizSession("Errori: ${activeDeck.title}", qs)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = WaColor, contentColor = AcDarkColor),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Errori (${deckDue.size})", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val qs = state.questions.filter { it.deckId == activeDeck.id }
+                                activeQuiz = QuizSession(activeDeck.title, qs)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AcColor, contentColor = AcDarkColor),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Avvia quiz", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -480,6 +643,7 @@ fun RecallBoxApp() {
             items(state.decks, key = { it.id }) { deck ->
                 val cCount = state.concepts.count { it.deckId == deck.id }
                 val qCount = state.questions.count { it.deckId == deck.id }
+                val dueCount = dueConcepts.count { it.deckId == deck.id }
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -495,7 +659,14 @@ fun RecallBoxApp() {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(deck.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("$cCount concetti · $qCount domande", style = MaterialTheme.typography.bodySmall, color = MtColor)
+                            Text(
+                                buildString {
+                                    append("$cCount concetti · $qCount domande")
+                                    if (dueCount > 0) append(" · $dueCount da ripassare")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (dueCount > 0) WaColor else MtColor
+                            )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
@@ -538,6 +709,9 @@ fun RecallBoxApp() {
     if (settingsOpen) {
         SettingsDialog(
             cfg = state.cfg,
+            checkingUpdate = checkingUpdate,
+            updateStatusText = updateMessage,
+            onCheckUpdates = { scope.launch { checkUpdates(manual = true) } },
             onDismiss = { settingsOpen = false },
             onSave = { newCfg ->
                 updateState(state.copy(cfg = newCfg), triggerAutoSync = false)
@@ -744,6 +918,9 @@ private fun QuizScreen(
 @Composable
 private fun SettingsDialog(
     cfg: AppCfg,
+    checkingUpdate: Boolean,
+    updateStatusText: String,
+    onCheckUpdates: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (AppCfg) -> Unit
 ) {
@@ -757,7 +934,20 @@ private fun SettingsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SfColor,
-        title = { Text("Impostazioni RecallBox", fontWeight = FontWeight.Bold) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Impostazioni", fontWeight = FontWeight.Bold)
+                Text(
+                    "v${AppUpdater.currentVersionName()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MtColor
+                )
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -798,6 +988,23 @@ private fun SettingsDialog(
                     label = { Text("Endpoint IA") },
                     singleLine = true
                 )
+
+                OutlinedButton(
+                    onClick = onCheckUpdates,
+                    enabled = !checkingUpdate,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, LnColor),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        if (checkingUpdate) "Controllo in corso..." else "Controlla aggiornamenti",
+                        color = TxColor
+                    )
+                }
+
+                if (updateStatusText.isNotEmpty()) {
+                    Text(updateStatusText, style = MaterialTheme.typography.bodySmall, color = AcColor)
+                }
             }
         },
         confirmButton = {
