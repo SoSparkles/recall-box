@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #14181a;
+  --color-sf: #1d2326;
+  --color-sf2: #242b2f;
+  --color-ln: #2b3338;
+  --color-tx: #e6e9e4;
+  --color-mt: #8d9a96;
+  --color-ac: #7fb7a4;
+  --color-acdark: #0f1a16;
+  --color-wa: #d9a35f;
+  --color-rd: #d96b6b;
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
