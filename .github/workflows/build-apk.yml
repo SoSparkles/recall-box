@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -22,28 +24,38 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - name: Validate release tag
-        id: validate_tag
-        if: github.ref_type == 'tag'
-        env:
-          TAG_NAME: ${{ github.ref_name }}
+      - name: Resolve release tag
+        id: release_info
         run: |
-          if [[ "$TAG_NAME" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+            IS_RELEASE="true"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            IS_RELEASE="true"
           else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            TAG=""
+            IS_RELEASE="false"
           fi
 
-      - name: Prepare release
-        if: github.ref_type == 'tag'
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          printf 'RECALLBOX_VERSION_NAME=%s\n' "${TAG_NAME#v}" >> "$GITHUB_ENV"
-          printf 'RECALLBOX_VERSION_CODE=%s\n' "$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          echo "is_release=$IS_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+          if [ "$IS_RELEASE" = "true" ]; then
+            CLEAN_VER="${TAG#v}"
+            printf 'RECALLBOX_VERSION_NAME=%s\n' "$CLEAN_VER" >> "$GITHUB_ENV"
+            printf 'RECALLBOX_VERSION_CODE=%s\n' "$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          fi
 
       - name: Prepare release keystore
-        if: github.ref_type == 'tag'
+        if: steps.release_info.outputs.is_release == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -51,7 +63,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
-            echo "Signing secrets are required for tagged release APKs" >&2
+            echo "Signing secrets are required for release APKs" >&2
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/android-keystore"
@@ -62,11 +74,11 @@ jobs:
           printf 'ANDROID_KEYSTORE_FILE=%s\n' "$RUNNER_TEMP/android-keystore/release.jks" >> "$GITHUB_ENV"
 
       - name: Build debug APK
-        if: github.ref_type != 'tag'
+        if: steps.release_info.outputs.is_release != 'true'
         run: gradle assembleDebug --no-daemon
 
       - name: Build release APK
-        if: github.ref_type == 'tag'
+        if: steps.release_info.outputs.is_release == 'true'
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -75,10 +87,11 @@ jobs:
 
       - name: Stage APK
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ steps.release_info.outputs.tag }}
+          IS_RELEASE: ${{ steps.release_info.outputs.is_release }}
         run: |
           mkdir -p dist-apk
-          if [ "${{ github.ref_type }}" = "tag" ]; then
+          if [ "$IS_RELEASE" = "true" ]; then
             cp app/build/outputs/apk/release/app-release.apk "dist-apk/RecallBox-${TAG_NAME}.apk"
           else
             cp app/build/outputs/apk/debug/app-debug.apk dist-apk/RecallBox-debug.apk
@@ -91,8 +104,9 @@ jobs:
           path: dist-apk/*
 
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        if: github.ref_type == 'tag'
+        if: steps.release_info.outputs.is_release == 'true'
         with:
+          tag_name: ${{ steps.release_info.outputs.tag }}
           files: "dist-apk/*"
           generate_release_notes: true
-          prerelease: ${{ steps.validate_tag.outputs.prerelease }}
+          prerelease: ${{ steps.release_info.outputs.prerelease }}
