@@ -1,0 +1,88 @@
+name: Build iOS IPA
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate release tag
+        id: validate_tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Invalid release tag: strict vSemVer required (for example v1.0.0)" >&2
+            exit 1
+          fi
+          version="${TAG_NAME#v}"
+          version="${version%%+*}"
+          if [[ "$version" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set iOS release version
+        if: github.ref_type == 'tag'
+        working-directory: ios
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sed -i '' "s/MARKETING_VERSION: .*/MARKETING_VERSION: \"$VERSION\"/" project.yml
+          sed -i '' "s/CURRENT_PROJECT_VERSION: .*/CURRENT_PROJECT_VERSION: \"${GITHUB_RUN_NUMBER}\"/" project.yml
+
+      - name: Generate Xcode Project
+        working-directory: ios
+        run: |
+          curl -fL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          echo "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          sudo ./xcodegen/install.sh /usr/local
+          xcodegen generate
+
+      - name: Archive Unsigned iOS App
+        working-directory: ios
+        run: |
+          xcodebuild -project RecallBox.xcodeproj \
+            -scheme RecallBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/RecallBox.xcarchive \
+            archive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p Payload
+          cp -r ios/build/RecallBox.xcarchive/Products/Applications/RecallBox.app Payload/
+          zip -r "RecallBox-${TAG_NAME:-unsigned}.ipa" Payload
+          shasum -a 256 "RecallBox-${TAG_NAME:-unsigned}.ipa" > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: RecallBox-unsigned-ipa
+          path: |
+            RecallBox-*.ipa
+            SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            RecallBox-*.ipa
+            SHA256SUMS.txt
+          generate_release_notes: true
+          prerelease: ${{ steps.validate_tag.outputs.prerelease }}
