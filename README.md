@@ -6,6 +6,7 @@ Applicazione multi-piattaforma per estrarre concetti chiave da appunti o foto, g
 - **Estrazione concetti & domande da testo e foto**: incolla appunti oppure scatta/carica la foto di pagine o slide; l'IA estrae i concetti chiave e genera un mix di domande a **risposta multipla** e a **risposta aperta** (con valutazione semantica automatica).
 - **Ripasso mirato degli errori**: ogni concetto sbagliato viene tracciato e riproposto dal giorno successivo con intervalli crescenti al migliorare delle risposte corrette.
 - **Sync privato tra dispositivi**: inserendo un Personal Access Token (PAT) GitHub con permesso `gist`, mazzi, concetti, domande e storico errori si sincronizzano automaticamente tramite un Gist privato (`recallbox_sync.json`), senza server esterni.
+- **Backup portabile**: esporta e importa mazzi, domande e progressi in un file JSON compatibile tra Web e Android. L’importazione unisce i dati e conserva quelli esistenti; token e impostazioni non vengono esportati.
 - Gli endpoint IA personalizzati devono usare HTTPS; HTTP è accettato solo per `localhost` durante lo sviluppo.
 
 ## Struttura del progetto

@@ -8,6 +8,11 @@ import {
   pickQuestionForConcept
 } from './srs.js';
 import { loadSecrets, saveSecrets } from './secret-store.js';
+import {
+  createTransferPayload,
+  mergeTransferPayload,
+  readTransferFile
+} from './state-transfer.js';
 import { SettingsModal } from './components/SettingsModal.jsx';
 import { QuizRunner } from './components/QuizRunner.jsx';
 
@@ -33,9 +38,11 @@ export default function App() {
   const [syncText, setSyncText] = useState('Sync non configurato');
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [transferBusy, setTransferBusy] = useState(false);
   const [selectedDeckId, setSelectedDeckId] = useState(null);
   const [activeQuiz, setActiveQuiz] = useState(null); // { title, questions }
   const photoInputRef = useRef(null);
+  const transferInputRef = useRef(null);
 
   const setMsg = useCallback((text, isInfo = false) => {
     setStatusMsg(text);
@@ -293,6 +300,46 @@ export default function App() {
     triggerSync(true, nextStore);
   }
 
+  function handleExportData() {
+    try {
+      const payload = createTransferPayload(storeRef.current);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json'
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `recallbox-backup-${localDateStr()}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMsg('Backup esportato. I token e le impostazioni non sono inclusi.', true);
+    } catch (err) {
+      setMsg(err.message || 'Impossibile esportare il backup.');
+    }
+  }
+
+  async function handleImportData(e) {
+    const file = e.target.files?.[0];
+    if (!file || transferBusy) return;
+    setTransferBusy(true);
+    try {
+      const payload = await readTransferFile(file);
+      const { state: nextStore, added } = mergeTransferPayload(storeRef.current, payload);
+      if (!persistLocalState(nextStore)) return;
+      setStore(nextStore);
+      triggerSync(false, nextStore);
+      setMsg(
+        `Backup unito: ${added.decks} nuovi mazzi, ${added.concepts} concetti e ${added.questions} domande.`,
+        true
+      );
+    } catch (err) {
+      setMsg(err.message || 'Impossibile importare il backup.');
+    } finally {
+      setTransferBusy(false);
+      e.target.value = '';
+    }
+  }
+
   const activeDeck = store.decks.find(d => d.id === selectedDeckId) || null;
   const activeDeckConcepts = activeDeck
     ? store.concepts.filter(c => c.deckId === activeDeck.id)
@@ -323,6 +370,29 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          <input
+            ref={transferInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={handleImportData}
+          />
+          <button
+            type="button"
+            onClick={handleExportData}
+            disabled={transferBusy}
+            className="bg-sf text-tx border border-ln hover:border-ac disabled:opacity-50 rounded-xl px-3.5 py-2 text-sm font-medium transition"
+          >
+            Esporta
+          </button>
+          <button
+            type="button"
+            onClick={() => transferInputRef.current?.click()}
+            disabled={transferBusy}
+            className="bg-sf text-tx border border-ln hover:border-ac disabled:opacity-50 rounded-xl px-3.5 py-2 text-sm font-medium transition"
+          >
+            {transferBusy ? 'Importazione…' : 'Importa'}
+          </button>
           <button
             type="button"
             onClick={() => triggerSync(true)}
@@ -558,6 +628,20 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
       />
+      <footer className="flex items-center justify-center gap-2 mt-10 pt-5 border-t border-ln text-xs text-mt">
+        <span>© {new Date().getFullYear()} SoSparkles</span>
+        <a
+          href="https://github.com/SoSparkles/recall-box"
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Repository RecallBox su GitHub"
+          className="hover:text-tx transition"
+        >
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.22.48-2.69-.94-2.69-.94-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.82 1.22.82.72 1.23 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 4.01c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.05c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+          </svg>
+        </a>
+      </footer>
     </div>
   );
 }

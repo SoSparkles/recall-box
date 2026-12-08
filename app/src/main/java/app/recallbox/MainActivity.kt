@@ -28,6 +28,8 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 private val BgColor = Color(0xFF14181A)
 private val SfColor = Color(0xFF1D2326)
@@ -91,6 +93,7 @@ fun RecallBoxApp() {
     var updateMessage by remember { mutableStateOf("") }
 
     var settingsOpen by remember { mutableStateOf(false) }
+    var backupMenuExpanded by remember { mutableStateOf(false) }
     var selectedDeckId by remember { mutableStateOf<Long?>(null) }
     var activeQuiz by remember { mutableStateOf<QuizSession?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -101,6 +104,44 @@ fun RecallBoxApp() {
         LocalStore.save(context, next)
         if (triggerAutoSync && next.cfg.ghToken.isNotBlank()) {
             debounceCounter++
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Impossibile creare il file di backup.")
+                output.bufferedWriter(Charsets.UTF_8).use { it.write(RecallStateTransfer.encode(state)) }
+                statusMsg = "Backup esportato. Token e impostazioni non inclusi."
+                statusIsInfo = true
+            } catch (e: Exception) {
+                statusMsg = e.message ?: "Impossibile esportare il backup."
+                statusIsInfo = false
+            }
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Impossibile leggere il file selezionato.")
+                val raw = input.use(::readTransferText)
+                val result = RecallStateTransfer.merge(state, raw)
+                updateState(result.state)
+                statusMsg =
+                    "Backup unito: ${result.added.decks} nuovi mazzi, " +
+                        "${result.added.concepts} concetti e ${result.added.questions} domande."
+                statusIsInfo = true
+            } catch (e: Exception) {
+                statusMsg = e.message ?: "Impossibile importare il backup."
+                statusIsInfo = false
+            }
         }
     }
 
@@ -273,6 +314,34 @@ fun RecallBoxApp() {
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(if (isSyncing) "..." else "↻ Sync", color = TxColor)
+                    }
+                    Box {
+                        OutlinedButton(
+                            onClick = { backupMenuExpanded = true },
+                            border = BorderStroke(1.dp, LnColor),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Backup", color = TxColor)
+                        }
+                        DropdownMenu(
+                            expanded = backupMenuExpanded,
+                            onDismissRequest = { backupMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Esporta backup") },
+                                onClick = {
+                                    backupMenuExpanded = false
+                                    backupExportLauncher.launch("recallbox-backup-${SrsEngine.todayStr()}.json")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Importa backup") },
+                                onClick = {
+                                    backupMenuExpanded = false
+                                    backupImportLauncher.launch(arrayOf("application/json", "text/*"))
+                                }
+                            )
+                        }
                     }
                     OutlinedButton(
                         onClick = { settingsOpen = true },
@@ -720,6 +789,22 @@ fun RecallBoxApp() {
             }
         )
     }
+}
+
+private fun readTransferText(input: InputStream): String {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        if (total > 10 * 1024 * 1024) {
+            throw IllegalArgumentException("Il file di backup supera il limite di 10 MB.")
+        }
+        output.write(buffer, 0, count)
+    }
+    return output.toString(Charsets.UTF_8.name())
 }
 
 @Composable
