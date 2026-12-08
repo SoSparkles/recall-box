@@ -1,6 +1,6 @@
 # RecallBox
 
-Applicazione multi-piattaforma per estrarre concetti chiave da appunti o foto, generare domande a risposta multipla o aperta tramite intelligenza artificiale e riproporre nei giorni successivi gli argomenti sbagliati. Composta da app Android nativa (**Kotlin + Jetpack Compose**), Web App (**React + Vite + Tailwind CSS**) e app iOS nativa (**SwiftUI**).
+Applicazione multi-piattaforma per estrarre concetti chiave da appunti o foto, generare domande a risposta multipla o aperta tramite intelligenza artificiale e riproporre nei giorni successivi gli argomenti sbagliati. Composta da app Android nativa (**Kotlin + Jetpack Compose**), Web App (**React + Vite + Tailwind CSS**) e app iOS nativa (**SwiftUI**, Non disponibile al momento).
 
 ## Funzionalità
 - **Estrazione concetti & domande da testo e foto**: incolla appunti oppure scatta/carica la foto di pagine o slide; l'IA estrae i concetti chiave e genera un mix di domande a **risposta multipla** e a **risposta aperta** (con valutazione semantica automatica).
